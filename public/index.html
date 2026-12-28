@@ -4,32 +4,64 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bruma</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: system-ui, -apple-system, sans-serif;
-      background: #161114;
-      color: #fff3e8;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
-    }
-    .card {
-      background: rgba(38, 25, 24, 0.78);
-      padding: 2rem;
-      border-radius: 18px;
-      text-align: center;
-      border: 1px solid rgba(249, 115, 22, 0.16);
-    }
-    h1 { color: #f97316; margin-bottom: 0.5rem; }
-    p { color: #c9a992; font-size: 0.95rem; }
-  </style>
+  <link rel="stylesheet" href="/css/style.css" />
 </head>
 <body>
-  <div class="card">
+
+  <!-- Login -->
+  <div id="login-screen">
     <h1>Bruma</h1>
-    <p>Base in the air. The Render works.</p>
+    <p>Conversations that fade away</p>
+    <div id="login-card">
+      <label for="name">Your name (1–32 chars)</label>
+      <input type="text" id="name" maxlength="32" placeholder="Type your name" />
+      <button id="login-btn">Enter chat</button>
+    </div>
   </div>
+
+  <!-- App -->
+  <div id="app" class="hidden">
+    <aside id="sidebar">
+      <header>
+        <h2>Online</h2>
+        <span id="pending-badge" class="badge">0</span>
+      </header>
+      <input type="text" id="search" placeholder="Search users" />
+      <div id="users-list"></div>
+    </aside>
+
+    <div id="chat-area" class="hidden">
+      <header id="chat-header">
+        <div class="peer-info">
+          <span id="peer-name" class="peer-name">Select a user</span>
+          <span id="peer-status" class="status pending">pending</span>
+        </div>
+        <div class="chat-actions">
+          <button id="btn-block" class="btn btn-outline">Block</button>
+          <button id="btn-delete" class="btn btn-danger">Delete</button>
+        </div>
+      </header>
+      <div id="msg-counter">0 / 10 messages</div>
+      <div id="messages"></div>
+      <form id="msg-form">
+        <input type="text" id="msg-input" placeholder="Type a message..." maxlength="1000" disabled />
+        <button type="submit" id="send-btn" disabled>Send</button>
+      </form>
+    </div>
+
+    <aside id="session-bar">
+      <div class="brand">Bruma</div>
+      <div class="me">
+        <div class="name" id="me-name">You</div>
+        <div class="id" id="me-id">—</div>
+      </div>
+      <button id="btn-leave" class="btn-leave">Leave session</button>
+    </aside>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script type="module" src="/js/socket-client.js"></script>
+  <script type="module" src="/js/ui.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>

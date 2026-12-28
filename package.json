@@ -2,11 +2,23 @@
   "name": "bruma",
   "version": "1.0.0",
   "description": "Simple base for testing deploy on Render",
-  "main": "server.js",
+  "main": "src/server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node src/server.js",
+    "test": "jest"
   },
   "dependencies": {
-    "express": "^4.19.2"
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2",
+    "socket.io-client": "^4.8.4",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testTimeout": 10000,
+    "forceExit": true,
+    "detectOpenHandles": false
   }
 }
