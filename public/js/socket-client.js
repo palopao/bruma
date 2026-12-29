@@ -1,6 +1,10 @@
 /**
  * Socket client module for Bruma chat.
  * Handles WebSocket connection and all socket.io events.
+ *
+ * Uses the global `io` provided by /socket.io/socket.io.js
+ * (loaded via <script> tag in index.html), since browsers
+ * cannot resolve bare specifiers like 'socket.io-client' in ESM.
  */
 
 const SOCKET_EVENTS = {
@@ -45,8 +49,8 @@ function init(cb) {
     if (callbacks.onConnect) callbacks.onConnect();
     // Attempt to restore session if we have stored credentials
     const sess = getStoredSession();
-    if (sess.userId && sess.name && !myUser) {
-      join(sess.name);
+    if (sess.reconnectToken && sess.name && !myUser) {
+      join(sess.name, sess.reconnectToken);
     }
   });
 
@@ -54,10 +58,10 @@ function init(cb) {
     if (callbacks.onDisconnect) callbacks.onDisconnect();
   });
 
-  socket.on(SOCKET_EVENTS.SESSION_READY, ({ userId, name }) => {
+  socket.on(SOCKET_EVENTS.SESSION_READY, ({ userId, name, reconnectToken }) => {
     myUser = { id: userId, name };
-    storage.set('bruma_userId', userId);
     storage.set('bruma_name', name);
+    if (reconnectToken) storage.set('bruma_reconnectToken', reconnectToken);
     if (callbacks.onSessionReady) callbacks.onSessionReady({ userId, name });
   });
 
@@ -84,20 +88,20 @@ function init(cb) {
 
 function getStoredSession() {
   return {
-    userId: storage.get('bruma_userId'),
     name: storage.get('bruma_name'),
+    reconnectToken: storage.get('bruma_reconnectToken'),
   };
 }
 
 function clearStoredSession() {
-  storage.remove('bruma_userId');
   storage.remove('bruma_name');
+  storage.remove('bruma_reconnectToken');
   myUser = null;
 }
 
-function join(name) {
+function join(name, reconnectToken) {
   if (!socket) return;
-  socket.emit('session:join', { name });
+  socket.emit('session:join', { name, reconnectToken });
 }
 
 function requestUsers() {
@@ -118,6 +122,11 @@ function acceptRoom(roomId) {
 function blockUser(targetUserId, roomId) {
   if (!socket) return;
   socket.emit('user:block', { targetUserId, roomId });
+}
+
+function unblockUser(targetUserId) {
+  if (!socket) return;
+  socket.emit('user:unblock', { targetUserId });
 }
 
 function deleteRoom(roomId) {
@@ -145,6 +154,7 @@ export {
   sendMessage,
   acceptRoom,
   blockUser,
+  unblockUser,
   deleteRoom,
   leaveSession,
   disconnect,

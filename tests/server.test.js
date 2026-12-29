@@ -4,19 +4,24 @@ const state = require('../src/state');
 let port;
 
 beforeAll((done) => {
-  httpServer.listen(0, () => {
+  if (!httpServer.listening) {
+    httpServer.listen(0, () => {
+      port = httpServer.address().port;
+      done();
+    });
+  } else {
     port = httpServer.address().port;
     done();
-  });
+  }
 });
 
 afterEach(() => {
-  state.users.clear();
-  state.rooms.clear();
+  state.clearState();
 });
 
-afterAll((done) => {
-  httpServer.close(done);
+// Don't close httpServer here - integration.test.js may need it
+afterAll(() => {
+  // Server stays open for integration tests
 });
 
 describe('server - http', () => {
@@ -25,7 +30,7 @@ describe('server - http', () => {
     expect(res.status).toBe(200);
     const text = await res.text();
     expect(text).toContain('Bruma');
-    expect(text).toContain('lang="en"');
+    expect(text).toContain('lang="pt"');
   });
 
   test('GET /health returns ok', async () => {
@@ -40,7 +45,7 @@ describe('server - http', () => {
     const res = await fetch(`http://localhost:${port}/`);
     const text = await res.text();
     expect(text).toContain('socket.io');
-    expect(text).toContain('Enter chat');
+    expect(text).toContain('Entrar no chat');
     expect(text).toContain('/css/style.css');
     expect(text).toContain('/js/app.js');
     expect(text).toContain('/js/ui.js');

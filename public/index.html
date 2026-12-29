@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="pt">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -9,54 +9,130 @@
 <body>
 
   <!-- Login -->
-  <div id="login-screen">
-    <h1>Bruma</h1>
-    <p>Conversations that fade away</p>
-    <div id="login-card">
-      <label for="name">Your name (1–32 chars)</label>
-      <input type="text" id="name" maxlength="32" placeholder="Type your name" />
-      <button id="login-btn">Enter chat</button>
-    </div>
-  </div>
+  <main id="login-screen">
+    <div class="login-orb login-orb-one"></div>
+    <div class="login-orb login-orb-two"></div>
+    <section id="login-card" aria-labelledby="login-title">
+      <div class="login-brand">
+        <div class="brand-mark" aria-hidden="true"><span></span></div>
+        <div>
+          <h1 id="login-title">Bruma</h1>
+          <p>Conversas que desaparecem</p>
+        </div>
+      </div>
+      <div class="login-divider"></div>
+      <label for="name">Como queres ser chamado?</label>
+      <div class="name-field">
+        <input type="text" id="name" maxlength="32" autocomplete="nickname" placeholder="O teu nome" />
+        <span id="name-counter">0/32</span>
+      </div>
+      <button id="login-btn">
+        <span>Entrar no chat</span>
+        <span aria-hidden="true">→</span>
+      </button>
+      <p class="privacy-note"><span></span> Sem conta · Sem histórico · Apenas neste momento</p>
+    </section>
+  </main>
 
   <!-- App -->
   <div id="app" class="hidden">
     <aside id="sidebar">
-      <header>
-        <h2>Online</h2>
-        <span id="pending-badge" class="badge">0</span>
+      <header class="sidebar-header">
+        <div>
+          <span class="eyebrow">Neste momento</span>
+          <h2><span class="online-dot"></span>Online</h2>
+        </div>
+        <span id="pending-badge" class="badge" title="Utilizadores visíveis">0</span>
       </header>
-      <input type="text" id="search" placeholder="Search users" />
+      <div class="search-wrap">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21 21-4.35-4.35m1.35-5.15A6.5 6.5 0 1 1 5 11.5a6.5 6.5 0 0 1 13 0Z"/></svg>
+        <input type="text" id="search" placeholder="Pesquisar pessoas" autocomplete="off" />
+      </div>
+      <div class="list-filters">
+        <label><input type="checkbox" id="active-only" /> Conversas ativas</label>
+        <label><input type="checkbox" id="blocked-only" /> Bloqueados</label>
+      </div>
       <div id="users-list"></div>
     </aside>
 
     <div id="chat-area" class="hidden">
       <header id="chat-header">
         <div class="peer-info">
-          <span id="peer-name" class="peer-name">Select a user</span>
-          <span id="peer-status" class="status pending">pending</span>
+          <div class="peer-avatar" id="peer-avatar">B</div>
+          <div>
+            <span id="peer-name" class="peer-name">Seleciona alguém</span>
+            <span id="peer-status" class="status pending">A aguardar</span>
+          </div>
         </div>
         <div class="chat-actions">
-          <button id="btn-block" class="btn btn-outline">Block</button>
-          <button id="btn-delete" class="btn btn-danger">Delete</button>
+          <button id="mobile-leave" class="icon-btn mobile-leave" title="Sair da sessão" aria-label="Sair da sessão">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m11-9h7v18h-7"/></svg>
+          </button>
+          <button id="btn-delete" class="icon-btn" title="Eliminar conversa" aria-label="Eliminar conversa">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V3h8v3m-9 0 1 15h8l1-15M10 10v7m4-7v7"/></svg>
+          </button>
+          <button id="btn-block" class="icon-btn danger" title="Bloquear utilizador" aria-label="Bloquear utilizador">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m5.64 5.64 12.72 12.72"/></svg>
+          </button>
         </div>
       </header>
-      <div id="msg-counter">0 / 10 messages</div>
+      <div id="empty-chat">
+        <div class="empty-symbol" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <h3>A tua conversa começa aqui</h3>
+        <p>Escolhe alguém online para enviar uma mensagem efémera.</p>
+      </div>
+      <div id="request-card" class="hidden">
+        <div class="request-content">
+          <span class="request-kicker">Novo pedido</span>
+          <strong id="request-name">Alguém quer conversar</strong>
+          <p id="request-preview"></p>
+        </div>
+        <div class="request-actions">
+          <button id="request-block" class="btn btn-outline">Bloquear</button>
+          <button id="request-accept" class="btn btn-primary">Aceitar</button>
+        </div>
+      </div>
+      <div id="msg-counter">0 / 10 mensagens</div>
       <div id="messages"></div>
       <form id="msg-form">
-        <input type="text" id="msg-input" placeholder="Type a message..." maxlength="1000" disabled />
-        <button type="submit" id="send-btn" disabled>Send</button>
+        <input type="text" id="msg-input" placeholder="Escreve uma mensagem..." maxlength="1000" disabled />
+        <button type="submit" id="send-btn" disabled aria-label="Enviar mensagem">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 9.5 14.5M22 2l-7 20-5.5-7.5L2 9l20-7Z"/></svg>
+        </button>
       </form>
     </div>
 
     <aside id="session-bar">
-      <div class="brand">Bruma</div>
-      <div class="me">
-        <div class="name" id="me-name">You</div>
-        <div class="id" id="me-id">—</div>
+      <div class="brand"><div class="brand-mark small" aria-hidden="true"><span></span></div>Bruma</div>
+      <div class="session-card">
+        <div class="session-avatar" id="me-avatar">B</div>
+        <div class="me">
+          <div class="name" id="me-name">Tu</div>
+        </div>
       </div>
-      <button id="btn-leave" class="btn-leave">Leave session</button>
+      <div class="session-retention">
+        <span class="retention-icon">10</span>
+        <div><strong>Mensagem efémera</strong><small>As últimas 10 são mantidas</small></div>
+      </div>
+      <button id="btn-leave" class="btn-leave">
+        <span>Sair da sessão</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3m11-9h7v18h-7"/></svg>
+      </button>
     </aside>
+  </div>
+  <div id="toast-region" aria-live="polite"></div>
+
+  <div id="confirm-dialog" class="hidden">
+    <div class="confirm-backdrop"></div>
+    <div class="confirm-card">
+      <p id="confirm-message">Tem a certeza?</p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="btn btn-outline">Cancelar</button>
+        <button id="confirm-ok" class="btn btn-primary">OK</button>
+      </div>
+    </div>
   </div>
 
   <script src="/socket.io/socket.io.js"></script>

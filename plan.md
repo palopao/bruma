@@ -113,7 +113,76 @@ bruma/
 
 ---
 
-## 9. Deploy no Render
+## 9. Testar Localmente o Site
+
+### 9.1 Instalar dependências
+```bash
+npm install
+```
+
+### 9.2 Iniciar o servidor localmente
+```bash
+npm start
+# ou: node src/server.js
+```
+O servidor escuta na porta `3000` (ou na variável de ambiente `PORT` se definida).
+
+### 9.3 Abrir no navegador
+Acesse: `http://localhost:3000`
+
+### 9.4 Testar funcionalidades
+1. **Entrar:** digite um nome (1–32 chars) e clique em "Enter chat".
+2. **Abrir uma segunda janela/aba** em `http://localhost:3000` com outro nome para simular dois utilizadores.
+3. **Ver utilizadores online:** ambos aparecem na lista "Online".
+4. **Iniciar chat:** um utilizador clica no outro e envia uma mensagem → aparece pedido `pending` para o destinatário.
+5. **Aceitar chat:** o destinatário aceita → sala fica `active` e as mensagens aparecem.
+6. **Limite de 10 mensagens:** envie mais de 10 → só as últimas 10 permanecem.
+7. **Bloquear:** clique em "Block" → a sala é fechada para ambos.
+8. **Eliminar conversa:** clique em "Delete" → a sala é apagada para ambos.
+9. **Sair da sessão:** clique em "Leave session" → todas as salas são apagadas e volta ao ecrã de login.
+
+### 9.5 Verificar endpoints
+- `GET http://localhost:3000/` → HTML da página inicial (HTTP 200)
+- `GET http://localhost:3000/health` → `{"status":"ok","service":"bruma"}` (HTTP 200)
+- `GET http://localhost:3000/css/style.css` → CSS (HTTP 200)
+- `GET http://localhost:3000/js/app.js` → JavaScript (HTTP 200)
+
+### 9.6 Executar testes automatizados
+```bash
+npm test
+```
+Espera-se **30/30 testes passando**.
+
+### 9.7 Testar vários utilizadores localmente
+O servidor aceita múltiplos clientes WebSocket simultâneos. No entanto, o navegador armazena a sessão (`userId`, `name`) em `localStorage`, que é **compartilhado por janelas/abas do mesmo navegador** na mesma origem (`http://localhost:3000`). Se abrir duas páginas normais em separado, ambas terão a mesma sessão e serão o mesmo utilizador.
+
+Para testar dois utilizadores distintos localmente, use um destes métodos:
+
+**Método A: Janela anónima/incógnito (recomendado)**
+1. Abra `http://localhost:3000` numa janela normal do navegador → entre com o nome "Alice".
+2. Abra uma nova janela anónima/incógnito (`Ctrl+Shift+N` no Chrome/Edge, `Cmd+Shift+N` no Safari, `Ctrl+Shift+P` no Firefox) → `http://localhost:3000` → entre com o nome "Bob".
+3. As duas janelas têm `localStorage` isolado, logo são utilizadores distintos.
+
+**Método B: Navegadores diferentes**
+1. Abra `http://localhost:3000` no Chrome → entre como "Alice".
+2. Abra `http://localhost:3000` no Firefox → entre como "Bob".
+
+**Método C: Limpar localStorage entre sessões (mesmo navegador)**
+1. Entre como "Alice".
+2. Abra o console do navegador (F12) e execute: `localStorage.clear()`
+3. Recarregue a página e entre como "Bob".
+
+**O que verificar com dois utilizadores:**
+- Ambos aparecem na lista "Online" de cada um.
+- Alice clica em Bob e envia uma mensagem → Bob recebe um pedido `room:request`.
+- Bob aceita → a sala fica `active` para ambos.
+- Mensagens trocadas aparecem em tempo real nas duas janelas.
+- Limite de 10 mensagens é respeitado.
+- Bloquear/eliminar conversa afeta ambas as janelas imediatamente.
+
+---
+
+## 11. Deploy no Render
 1. Push do código para GitHub.
 2. Render.com → **New Web Service** → conectar repositório.
 3. Detecta `render.yaml` automaticamente (ou configurar manualmente):
@@ -127,7 +196,7 @@ bruma/
 
 ---
 
-## 10. Checklist de Aceitação
+## 12. Checklist de Aceitação
 - [x] Identidade visual **Bruma** aplicada com paleta de pôr do sol (laranja, âmbar, crepúsculo) e superfícies translúcidas.
 - [x] Perfil temporário criado com ID único ao inserir o nome.
 - [x] Lista de utilizadores online sincronizada ao entrar/sair.

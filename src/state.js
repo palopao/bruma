@@ -11,8 +11,10 @@ function createUser(name) {
     throw new Error('Invalid name: must be 1-32 characters');
   }
   const userId = randomUUID();
+  const reconnectToken = randomUUID();
   const user = {
     id: userId,
+    reconnectToken,
     name: trimmed,
     socketId: null,
     blockedIds: new Set(),
@@ -33,8 +35,50 @@ function getUserBySocket(socketId) {
   return null;
 }
 
+function getUserByReconnectToken(reconnectToken) {
+  if (!reconnectToken || typeof reconnectToken !== 'string') return null;
+  for (const user of users.values()) {
+    if (user.reconnectToken === reconnectToken) return user;
+  }
+  return null;
+}
+
+function isNameTaken(name) {
+  if (!name || typeof name !== 'string') return false;
+  const normalized = name.trim().toLowerCase();
+  return Array.from(users.values()).some((user) =>
+    user.name.toLowerCase() === normalized
+  );
+}
+
+function getUsers() {
+  return Array.from(users.values()).map((user) => ({
+    id: user.id,
+    name: user.name,
+    blockedIds: new Set(user.blockedIds),
+  }));
+}
+
+function clearState() {
+  users.clear();
+  rooms.clear();
+}
+
 function listUsers() {
   return Array.from(users.values()).map(u => ({
+    id: u.id,
+    name: u.name,
+  }));
+}
+
+function getUsersVisibleTo(myUserId) {
+  if (!myUserId) return listUsers();
+  return Array.from(users.values()).filter((u) => {
+    if (u.id === myUserId) return false;
+    const blocker = users.get(u.id);
+    if (blocker && blocker.blockedIds.has(myUserId)) return false;
+    return true;
+  }).map(u => ({
     id: u.id,
     name: u.name,
   }));
@@ -163,13 +207,16 @@ function getUserCount() {
 }
 
 module.exports = {
-  users,
-  rooms,
   MAX_MESSAGES,
   createUser,
   getUser,
   getUserBySocket,
+  getUserByReconnectToken,
+  isNameTaken,
+  getUsers,
+  clearState,
   listUsers,
+  getUsersVisibleTo,
   removeUser,
   createRoom,
   getRoom,
