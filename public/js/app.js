@@ -14,6 +14,7 @@ import {
   deleteRoom as socketDeleteRoom,
   leaveSession as socketLeaveSession,
   disconnect as socketDisconnect,
+  reconnect as socketReconnect,
   getMyUser as socketGetMyUser,
   getStoredSession,
   clearStoredSession,
@@ -24,6 +25,8 @@ import {
   showLogin,
   hideLogin,
   showApp,
+  showSettings,
+  hideSettings,
   setMyInfo,
   clearMyInfo,
   renderUsers,
@@ -63,20 +66,21 @@ const unreadByRoom = new Map();
 
 /* --- Socket callbacks --- */
 
-function onConnect() {
+async function onConnect() {
   const stored = getStoredSession();
   // Session restore is handled inside socket-client on connect
+  await socketRequestUsers();
 }
 
 function onDisconnect() {
   showToast('Ligação perdida. A tentar reconectar…');
 }
 
-function onSessionReady({ userId, name }) {
+async function onSessionReady({ userId, name }) {
   setMyInfo(name);
   hideLogin();
   showApp();
-  socketRequestUsers();
+  await socketRequestUsers();
 }
 
 function onError({ code, message }) {
@@ -98,22 +102,16 @@ function onRoomRequest({ roomId, fromUser, previewMessage }) {
     initiatorId: fromUser.id,
   });
   unreadByRoom.set(roomId, (unreadByRoom.get(roomId) || 0) + 1);
-  activeRoomId = roomId;
-  activePeerId = fromUser.id;
-  openChat();
-  setPeerInfo(fromUser.name, 'pending');
-  clearChat();
-  showRequest(fromUser.name, previewMessage);
-  setInputEnabled(false);
   setRoomContext(roomsById, unreadByRoom);
   renderUsers(users, socketGetMyUser()?.id, activePeerId, blockedLocally);
-  renderPendingRequests(roomsById, users, socketGetMyUser()?.id);
 }
 
 function onRoomUpdate({ roomId, status, participants, messages }) {
+  const me = socketGetMyUser()?.id;
+  const latestMessage = messages && messages.length ? messages[messages.length - 1] : null;
   const existingRoom = roomsById.get(roomId);
   const initiatorId = existingRoom?.initiatorId
-    || (status === 'pending' ? latestMessage?.senderId : undefined);
+    || (status === 'pending' && latestMessage ? latestMessage.senderId : undefined);
   roomsById.set(roomId, {
     id: roomId,
     participants,
@@ -122,9 +120,23 @@ function onRoomUpdate({ roomId, status, participants, messages }) {
     initiatorId,
   });
 
+  const peerId = participants ? participants.find((p) => p !== me) : null;
+
+  // Incoming pending request (someone else started the chat): do not open or redirect.
+  // Just register the room and let the "Aceitar" button appear in the people list.
+  const isIncomingPending = status === 'pending' && initiatorId && initiatorId !== me;
+  const userSelectedThisPeer = !!peerId && activePeerId === peerId;
+  if (isIncomingPending && !userSelectedThisPeer) {
+    if (latestMessage && latestMessage.senderId !== me) {
+      unreadByRoom.set(roomId, (unreadByRoom.get(roomId) || 0) + 1);
+    }
+    setRoomContext(roomsById, unreadByRoom);
+    renderUsers(users, me, activePeerId, blockedLocally);
+    return;
+  }
+
   openChat();
-  const latestMessage = messages[messages.length - 1];
-  if (latestMessage && latestMessage.senderId !== socketGetMyUser()?.id) {
+  if (latestMessage && latestMessage.senderId !== me) {
     if (activeRoomId !== roomId) {
       unreadByRoom.set(roomId, (unreadByRoom.get(roomId) || 0) + 1);
     } else {
@@ -132,7 +144,6 @@ function onRoomUpdate({ roomId, status, participants, messages }) {
     }
   }
   activeRoomId = roomId;
-  const peerId = participants.find((p) => p !== socketGetMyUser()?.id);
   if (peerId) {
     activePeerId = peerId;
     const u = users.find((x) => x.id === peerId);
@@ -146,16 +157,11 @@ function onRoomUpdate({ roomId, status, participants, messages }) {
   if (status === 'active') hideRequest();
   hideEmptyChat();
   const canSend = status === 'active'
-    || latestMessage?.senderId === socketGetMyUser()?.id;
+    || (latestMessage && latestMessage.senderId === me);
   setInputEnabled(canSend);
-  if (status === 'pending' && latestMessage && latestMessage.senderId !== socketGetMyUser()?.id) {
-    const peer = users.find((u) => u.id === peerId);
-    showRequest(peer?.name || 'Alguém', latestMessage.text);
-  }
-  renderMessages(messages, socketGetMyUser()?.id);
+  renderMessages(messages, me);
   setRoomContext(roomsById, unreadByRoom);
-  renderUsers(users, socketGetMyUser()?.id, activePeerId, blockedLocally);
-  renderPendingRequests(roomsById, users, socketGetMyUser()?.id);
+  renderUsers(users, me, activePeerId, blockedLocally);
 }
 
 function onRoomDeleted({ roomId, reason }) {
@@ -208,7 +214,7 @@ window.onActivePeerBlock = async function () {
   }
   if (!(await showConfirm('Deseja bloquear este utilizador?'))) return;
   blockedLocally.add(activePeerId);
-  socketBlockUser(activePeerId, activeRoomId);
+  await socketBlockUser(activePeerId, activeRoomId);
   closeChat();
   activeRoomId = null;
   activePeerId = null;
@@ -220,7 +226,7 @@ window.onActivePeerBlock = async function () {
 window.onUserUnblock = async function (userId, name) {
   if (!(await showConfirm(`Deseja desbloquear ${name}?`))) return;
   blockedLocally.delete(userId);
-  socketUnblockUser(userId);
+  await socketUnblockUser(userId);
   setRoomContext(roomsById, unreadByRoom);
   renderUsers(users, socketGetMyUser()?.id, activePeerId, blockedLocally);
   showToast(`${name} foi desbloqueado.`);
@@ -236,7 +242,7 @@ window.onActivePeerDelete = async function () {
     ? 'Esta conversa tem mensagens não lidas. Tem a certeza que deseja eliminá-la?'
     : 'Eliminar esta conversa?';
   if (!(await showConfirm(message))) return;
-  socketDeleteRoom(activeRoomId);
+  await socketDeleteRoom(activeRoomId);
   closeChat();
   activeRoomId = null;
   activePeerId = null;
@@ -246,26 +252,28 @@ window.onActivePeerDelete = async function () {
 
 window.onLeaveSession = async function () {
   if (!(await showConfirm('Sair da sessão? Todas as suas salas serão eliminadas.'))) return;
-  socketLeaveSession();
+  await socketLeaveSession();
   clearStoredSession();
+  hideSettings();
   showLogin();
   // Reset state
-  socketGetMyUser && (activeRoomId = null);
   activeRoomId = null;
   activePeerId = null;
   users = [];
   roomsById.clear();
   blockedLocally.clear();
+  unreadByRoom.clear();
   setMyInfo('Tu');
   clearChat();
   renderUsers([], null, null, new Set());
+  socketReconnect();
 };
 
 /* --- Initialize --- */
 
-onSendMessage((text) => {
+onSendMessage(async (text) => {
   if (!activePeerId) return;
-  socketSendMessage(activePeerId, text);
+  await socketSendMessage(activePeerId, text);
 });
 
 onBlock(() => {
@@ -280,17 +288,17 @@ onLeave(() => {
   // Handled by window.onLeaveSession
 });
 
-onRequestAccept(() => {
+onRequestAccept(async () => {
   if (!activeRoomId) return;
-  socketAcceptRoom(activeRoomId);
+  await socketAcceptRoom(activeRoomId);
   hideRequest();
   setInputEnabled(true);
 });
 
-onRequestBlock(() => {
+onRequestBlock(async () => {
   if (!activePeerId) return;
   blockedLocally.add(activePeerId);
-  socketBlockUser(activePeerId, activeRoomId);
+  await socketBlockUser(activePeerId, activeRoomId);
   hideRequest();
   closeChat();
   activeRoomId = null;
@@ -298,11 +306,11 @@ onRequestBlock(() => {
   renderUsers(users, socketGetMyUser()?.id, activePeerId, blockedLocally);
 });
 
-onAcceptPending((userId, name, roomId) => {
+onAcceptPending(async (userId, name, roomId) => {
   activeRoomId = roomId;
   activePeerId = userId;
   unreadByRoom.set(roomId, 0);
-  socketAcceptRoom(roomId);
+  await socketAcceptRoom(roomId);
   hideRequest();
   openChat();
   setPeerInfo(name, 'pending');
@@ -312,13 +320,13 @@ onAcceptPending((userId, name, roomId) => {
 });
 
 // Login button: join session
-els.loginBtn.addEventListener('click', () => {
+els.loginBtn.addEventListener('click', async () => {
   const name = els.nameInput.value.trim();
   if (!name || name.length < 1 || name.length > 32) {
     showToast('Escreve um nome entre 1 e 32 caracteres.', 'error');
     return;
   }
-  socketJoin(name, getStoredSession().reconnectToken);
+  await socketJoin(name, getStoredSession().reconnectToken);
 });
 
 // Start socket with callbacks
@@ -337,3 +345,116 @@ try {
   console.error('Failed to initialize socket:', err);
   showToast('Erro ao inicializar o chat: ' + err.message, 'error');
 }
+
+// Mobile: botão de voltar fecha o chat e retorna ao ecrã de utilizadores
+const mobileBackBtn = document.getElementById('mobile-back');
+if (mobileBackBtn) {
+  mobileBackBtn.addEventListener('click', () => {
+    closeChat();
+  });
+}
+
+// Settings screen
+const settingsBtn = document.getElementById('settings-btn');
+if (settingsBtn) {
+  settingsBtn.addEventListener('click', () => {
+    showSettings();
+  });
+}
+const settingsBackBtn = document.getElementById('settings-back');
+if (settingsBackBtn) {
+  settingsBackBtn.addEventListener('click', () => {
+    hideSettings();
+  });
+}
+const settingsLeaveBtn = document.getElementById('settings-leave');
+if (settingsLeaveBtn) {
+  settingsLeaveBtn.addEventListener('click', () => {
+    if (typeof window.onLeaveSession === 'function') window.onLeaveSession();
+  });
+}
+const settingsSaveNameBtn = document.getElementById('settings-save-name');
+const settingsNameInput = document.getElementById('settings-name');
+async function changeName() {
+  const newName = settingsNameInput ? settingsNameInput.value.trim() : '';
+  if (!newName || newName.length < 1 || newName.length > 32) {
+    showToast('Escreve um nome entre 1 e 32 caracteres.', 'error');
+    return;
+  }
+  // Leave and rejoin with new name (socket stays open)
+  await socketLeaveSession();
+  clearStoredSession();
+  // Reset client state (rooms, users, etc.)
+  activeRoomId = null;
+  activePeerId = null;
+  users = [];
+  roomsById.clear();
+  blockedLocally.clear();
+  unreadByRoom.clear();
+  clearChat();
+  renderUsers([], null, null, new Set());
+  await socketJoin(newName, null);
+  if (settingsNameInput) settingsNameInput.value = '';
+  showToast('Nome alterado com sucesso.');
+}
+if (settingsSaveNameBtn) {
+  settingsSaveNameBtn.addEventListener('click', changeName);
+}
+if (settingsNameInput) {
+  settingsNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') changeName();
+  });
+}
+
+// Column resizing (desktop)
+function initColumnResize() {
+  const resizers = document.querySelectorAll('.col-resizer');
+  resizers.forEach((resizer) => {
+    resizer.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      const colName = resizer.dataset.col;
+      const col = colName === 'sidebar' ? document.getElementById('sidebar') : document.getElementById('settings-screen');
+      if (!col) return;
+      resizer.classList.add('dragging');
+      const startX = e.clientX;
+      const startWidth = col.getBoundingClientRect().width;
+      const minW = colName === 'sidebar' ? 225 : 300;
+      const maxW = colName === 'sidebar' ? 500 : 500;
+
+      const onMove = (ev) => {
+        const newWidth = Math.min(maxW, Math.max(minW, startWidth + (ev.clientX - startX)));
+        col.style.width = newWidth + 'px';
+        col.style.flexBasis = newWidth + 'px';
+      };
+      const onUp = () => {
+        resizer.classList.remove('dragging');
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        // Persist
+        try {
+          localStorage.setItem('bruma_' + colName + '_width', col.style.width);
+        } catch (e) {}
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+  });
+
+  // Restore saved widths (desktop only)
+  if (window.innerWidth > 680) {
+    try {
+      const sw = localStorage.getItem('bruma_sidebar_width');
+      if (sw) {
+        const sidebar = document.getElementById('sidebar');
+        if (sidebar) { sidebar.style.width = sw; sidebar.style.flexBasis = sw; }
+      }
+      const setw = localStorage.getItem('bruma_settings_width');
+      if (setw) {
+        const settings = document.getElementById('settings-screen');
+        if (settings) { settings.style.width = setw; settings.style.flexBasis = setw; }
+      }
+    } catch (e) {}
+  }
+}
+
+initColumnResize();

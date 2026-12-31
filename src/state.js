@@ -12,10 +12,13 @@ function createUser(name) {
   }
   const userId = randomUUID();
   const reconnectToken = randomUUID();
+  const hmacKey = randomUUID();
   const user = {
     id: userId,
     reconnectToken,
+    hmacKey,
     name: trimmed,
+    publicKey: null,
     socketId: null,
     blockedIds: new Set(),
     rooms: new Set(),
@@ -26,6 +29,13 @@ function createUser(name) {
 
 function getUser(userId) {
   return users.get(userId);
+}
+
+function setUserPublicKey(userId, publicKey) {
+  const user = users.get(userId);
+  if (!user) return false;
+  user.publicKey = publicKey;
+  return true;
 }
 
 function getUserBySocket(socketId) {
@@ -68,6 +78,7 @@ function listUsers() {
   return Array.from(users.values()).map(u => ({
     id: u.id,
     name: u.name,
+    publicKey: u.publicKey,
   }));
 }
 
@@ -81,6 +92,7 @@ function getUsersVisibleTo(myUserId) {
   }).map(u => ({
     id: u.id,
     name: u.name,
+    publicKey: u.publicKey,
   }));
 }
 
@@ -130,7 +142,7 @@ function addMessage(roomId, senderId, text) {
   const room = rooms.get(roomId);
   if (!room) return null;
   if (!room.participants.includes(senderId)) return null;
-  if (!text || typeof text !== 'string' || text.length < 1 || text.length > 1000) {
+  if (!text || typeof text !== 'string' || text.length < 1 || text.length > 4000) {
     return null;
   }
   const message = { id: randomUUID(), senderId, text, ts: Date.now() };
@@ -212,6 +224,7 @@ module.exports = {
   getUser,
   getUserBySocket,
   getUserByReconnectToken,
+  setUserPublicKey,
   isNameTaken,
   getUsers,
   clearState,

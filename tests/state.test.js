@@ -123,7 +123,7 @@ describe('state - rooms and messages', () => {
     const b = state.createUser('B');
     const room = state.createRoom([a.id, b.id], a.id);
     expect(state.addMessage(room.id, a.id, '')).toBeNull();
-    expect(state.addMessage(room.id, a.id, 'a'.repeat(1001))).toBeNull();
+    expect(state.addMessage(room.id, a.id, 'a'.repeat(4001))).toBeNull();
     expect(state.addMessage(room.id, a.id, null)).toBeNull();
   });
 

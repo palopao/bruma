@@ -2,6 +2,20 @@ const express = require('express');
 const { createServer } = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
+const { createHmac } = require('crypto');
+
+// Códigos binários para mensagens de sistema (1 byte cada)
+const ERROR_CODES = {
+  bad_request: 1,
+  name_taken: 2,
+  not_authenticated: 3,
+  rate_limited: 4,
+  blocked: 5,
+  user_not_found: 6,
+  room_not_found: 7,
+  not_participant: 8,
+  error: 9,
+};
 
 const app = express();
 const httpServer = createServer(app);
@@ -11,6 +25,9 @@ const corsOrigin = process.env.CORS_ORIGIN || '*';
 const io = new Server(httpServer, {
   cors: { origin: corsOrigin },
   maxHttpBufferSize: 1e6, // 1 MB max payload
+  perMessageDeflate: {
+    threshold: 1024, // comprimir apenas mensagens acima de 1KB
+  },
 });
 
 app.use(express.static(path.join(__dirname, '..', 'public')));
@@ -22,6 +39,11 @@ app.get('/', (req, res) => {
 // Health check para o Render / load balancer
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', service: 'bruma' });
+});
+
+// Favicon: evita 404 no browser
+app.get('/favicon.ico', (req, res) => {
+  res.status(204).end();
 });
 
 const {
@@ -45,14 +67,16 @@ const {
   getUserRooms,
   getUserCount,
   getRoomCount,
+  setUserPublicKey,
 } = require('./state');
 
 const disconnectTimers = new Map(); // userId -> timer
 const messageTimers = new Map();    // socketId -> { count, resetAt }
 const pendingRoomTimers = new Map();
+const activeRoomTimers = new Map();
 const socketUserIds = new Map();    // socket.id -> userId
 const RATE_LIMIT_WINDOW_MS = 60000; // 1 minuto
-const RATE_LIMIT_MAX = 30;          // 30 mensagens por minuto por socket
+const RATE_LIMIT_MAX = 10;          // 10 mensagens por minuto por socket
 
 function clearDisconnectTimer(userId) {
   const t = disconnectTimers.get(userId);
@@ -116,6 +140,39 @@ function schedulePendingRoom(room) {
   pendingRoomTimers.set(room.id, timer);
 }
 
+function clearActiveRoomTimer(roomId) {
+  const timer = activeRoomTimers.get(roomId);
+  if (timer) {
+    clearTimeout(timer);
+    activeRoomTimers.delete(roomId);
+  }
+}
+
+function scheduleActiveRoomCleanup(room) {
+  clearActiveRoomTimer(room.id);
+  const timer = setTimeout(() => {
+    const current = getRoom(room.id);
+    if (!current || current.status !== 'active') {
+      activeRoomTimers.delete(room.id);
+      return;
+    }
+    const participants = [...current.participants];
+    deleteRoom(room.id);
+    activeRoomTimers.delete(room.id);
+    for (const participantId of participants) {
+      const participant = getUser(participantId);
+      if (participant && participant.socketId) {
+        io.to(participant.socketId).emit('room:deleted', {
+          roomId: room.id,
+          reason: 'inactive',
+        });
+      }
+    }
+  }, 30 * 60 * 1000);
+  timer.unref();
+  activeRoomTimers.set(room.id, timer);
+}
+
 function emitUserRooms(socket, user) {
   for (const room of getUserRooms(user.id)) {
     socket.emit('room:update', {
@@ -160,15 +217,44 @@ function removeUserWithRoomNotifications(userId) {
 io.on('connection', (socket) => {
   console.log('Socket conectado:', socket.id);
 
-  socket.on('session:join', ({ name, reconnectToken }) => {
+  // Middleware de validação HMAC para proteger integridade das mensagens WebSocket
+  // A primeira mensagem (session:join) está isenta, pois ainda não há hmacKey negociada
+  socket.use((packet, next) => {
+    const [eventName, data] = packet;
+    if (eventName === 'session:join') {
+      return next();
+    }
+    const user = getUserBySocket(socket.id);
+    if (!user) {
+      return next(new Error('not_authenticated'));
+    }
+    const receivedHmac = data && data.hmac;
+    if (!receivedHmac) {
+      return next(new Error('missing_hmac'));
+    }
+    // Remove o campo hmac do payload antes de calcular o HMAC esperado
+    const payloadForSigning = { ...data };
+    delete payloadForSigning.hmac;
+    const expected = createHmac('sha256', user.hmacKey)
+      .update(JSON.stringify(payloadForSigning))
+      .digest('hex');
+    if (receivedHmac !== expected) {
+      return next(new Error('invalid_hmac'));
+    }
+    next();
+  });
+
+  socket.on('session:join', ({ name, reconnectToken, publicKey }) => {
     const existing = getUserBySocket(socket.id);
     if (existing) {
       // Reconnect: clear any pending disconnect timer for this user
       clearDisconnectTimer(existing.id);
+      if (publicKey) setUserPublicKey(existing.id, publicKey);
       socket.emit('session:ready', {
         userId: existing.id,
         name: existing.name,
         reconnectToken: existing.reconnectToken,
+        hmacKey: existing.hmacKey,
       });
       emitUserRooms(socket, existing);
       return;
@@ -185,11 +271,13 @@ io.on('connection', (socket) => {
           clearPendingRoomTimer(room.id);
         }
         restoredUser.socketId = socket.id;
+        if (publicKey) setUserPublicKey(restoredUser.id, publicKey);
         socketUserIds.set(socket.id, restoredUser.id);
         socket.emit('session:ready', {
           userId: restoredUser.id,
           name: restoredUser.name,
           reconnectToken: restoredUser.reconnectToken,
+          hmacKey: restoredUser.hmacKey,
         });
         emitUserRooms(socket, restoredUser);
         for (const s of io.sockets.sockets.values()) {
@@ -201,11 +289,11 @@ io.on('connection', (socket) => {
 
     // Validar nome
     if (!name || typeof name !== 'string' || name.trim().length < 1 || name.trim().length > 32) {
-      socket.emit('error:event', { code: 'bad_request', message: 'O nome deve ter entre 1 e 32 caracteres' });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: 'O nome deve ter entre 1 e 32 caracteres' });
       return;
     }
     if (isNameTaken(name)) {
-      socket.emit('error:event', { code: 'name_taken', message: 'Esse nome já está a ser usado' });
+      socket.emit('error:event', { code: 'name_taken', codeNum: ERROR_CODES.name_taken, message: 'Esse nome já está a ser usado' });
       return;
     }
 
@@ -213,16 +301,18 @@ io.on('connection', (socket) => {
     try {
       user = createUser(name.trim());
     } catch (error) {
-      socket.emit('error:event', { code: 'bad_request', message: error.message });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: error.message });
       return;
     }
     user.socketId = socket.id;
+    if (publicKey) user.publicKey = publicKey;
     socketUserIds.set(socket.id, user.id);
 
     socket.emit('session:ready', {
       userId: user.id,
       name: user.name,
       reconnectToken: user.reconnectToken,
+      hmacKey: user.hmacKey,
     });
     for (const s of io.sockets.sockets.values()) {
       emitUsersSync(s);
@@ -236,9 +326,8 @@ io.on('connection', (socket) => {
     }
     socketUserIds.delete(socket.id);
     cleanupRateLimit(socket.id);
-    // Não chamar socket.disconnect() aqui para não disparar o handler 'disconnect'
-    // e criar timer duplo. Apenas fecha o socket do lado do cliente.
-    socket.disconnect(true);
+    // Não chamar socket.disconnect() aqui: manter a conexão WebSocket aberta
+    // para que o utilizador possa fazer login novamente sem recarregar a página.
     for (const s of io.sockets.sockets.values()) {
       emitUsersSync(s);
     }
@@ -269,36 +358,36 @@ io.on('connection', (socket) => {
   socket.on('room:send', ({ targetUserId, text }) => {
     const sender = getUserBySocket(socket.id);
     if (!sender) {
-      socket.emit('error:event', { code: 'not_authenticated', message: 'Entre numa sessão primeiro' });
+      socket.emit('error:event', { code: 'not_authenticated', codeNum: ERROR_CODES.not_authenticated, message: 'Entre numa sessão primeiro' });
       return;
     }
 
     // Rate limit
     if (!checkRateLimit(socket.id)) {
-      socket.emit('error:event', { code: 'rate_limited', message: 'Demasiadas mensagens. Aguarde um pouco.' });
+      socket.emit('error:event', { code: 'rate_limited', codeNum: ERROR_CODES.rate_limited, message: 'Demasiadas mensagens. Aguarde um pouco.' });
       return;
     }
 
     if (!targetUserId || !text) {
-      socket.emit('error:event', { code: 'bad_request', message: 'targetUserId e texto são obrigatórios' });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: 'targetUserId e texto são obrigatórios' });
       return;
     }
     if (sender.id === targetUserId) {
-      socket.emit('error:event', { code: 'bad_request', message: 'Não pode enviar mensagem a si próprio' });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: 'Não pode enviar mensagem a si próprio' });
       return;
     }
     if (isBlocked(sender.id, targetUserId) || isBlocked(targetUserId, sender.id)) {
-      socket.emit('error:event', { code: 'blocked', message: 'Não pode enviar mensagem a este utilizador' });
+      socket.emit('error:event', { code: 'blocked', codeNum: ERROR_CODES.blocked, message: 'Não pode enviar mensagem a este utilizador' });
       return;
     }
     if (typeof text !== 'string' || text.length < 1 || text.length > 1000) {
-      socket.emit('error:event', { code: 'bad_request', message: 'A mensagem deve ter entre 1 e 1000 caracteres' });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: 'A mensagem deve ter entre 1 e 1000 caracteres' });
       return;
     }
 
     const target = getUser(targetUserId);
     if (!target) {
-      socket.emit('error:event', { code: 'user_not_found', message: 'Utilizador não encontrado' });
+      socket.emit('error:event', { code: 'user_not_found', codeNum: ERROR_CODES.user_not_found, message: 'Utilizador não encontrado' });
       return;
     }
 
@@ -315,7 +404,7 @@ io.on('connection', (socket) => {
       try {
         room = createRoom([sender.id, targetUserId], sender.id);
       } catch (error) {
-        socket.emit('error:event', { code: 'bad_request', message: error.message });
+      socket.emit('error:event', { code: 'bad_request', codeNum: ERROR_CODES.bad_request, message: error.message });
         return;
       }
       setRoomStatus(room.id, 'pending');
@@ -335,11 +424,23 @@ io.on('connection', (socket) => {
       return;
     }
 
-    const message = addMessage(room.id, sender.id, text);
-    if (!message) {
-      socket.emit('error:event', { code: 'error', message: 'Falha ao enviar mensagem' });
+    // Se a sala está pendente e já tem mensagens (não é a primeira),
+    // bloquear envio adicional até o destinatário aceitar
+    if (room.status === 'pending' && room.messages.length > 0) {
+      socket.emit('error:event', {
+        code: 'room_pending',
+        message: 'Aceite o pedido de chat antes de enviar mais mensagens',
+      });
       return;
     }
+
+    const message = addMessage(room.id, sender.id, text);
+    if (!message) {
+      socket.emit('error:event', { code: 'error', codeNum: ERROR_CODES.error, message: 'Falha ao enviar mensagem' });
+      return;
+    }
+    clearActiveRoomTimer(room.id);
+    scheduleActiveRoomCleanup(room);
     // The first message creates a pending room. The sender and recipient
     // receive it separately until the recipient accepts it.
 
@@ -362,20 +463,21 @@ io.on('connection', (socket) => {
   socket.on('room:accept', ({ roomId }) => {
     const user = getUserBySocket(socket.id);
     if (!user) {
-      socket.emit('error:event', { code: 'not_authenticated', message: 'Entre numa sessão primeiro' });
+      socket.emit('error:event', { code: 'not_authenticated', codeNum: ERROR_CODES.not_authenticated, message: 'Entre numa sessão primeiro' });
       return;
     }
     const room = getRoom(roomId);
     if (!room) {
-      socket.emit('error:event', { code: 'room_not_found', message: 'Sala não encontrada' });
+      socket.emit('error:event', { code: 'room_not_found', codeNum: ERROR_CODES.room_not_found, message: 'Sala não encontrada' });
       return;
     }
     if (!room.participants.includes(user.id)) {
-      socket.emit('error:event', { code: 'not_participant', message: 'Não está nesta sala' });
+      socket.emit('error:event', { code: 'not_participant', codeNum: ERROR_CODES.not_participant, message: 'Não está nesta sala' });
       return;
     }
     setRoomStatus(roomId, 'active');
     clearPendingRoomTimer(roomId);
+    scheduleActiveRoomCleanup(room);
 
     for (const pid of room.participants) {
       const p = getUser(pid);
@@ -393,7 +495,7 @@ io.on('connection', (socket) => {
   socket.on('user:block', ({ targetUserId, roomId }) => {
     const user = getUserBySocket(socket.id);
     if (!user) {
-      socket.emit('error:event', { code: 'not_authenticated', message: 'Entre numa sessão primeiro' });
+      socket.emit('error:event', { code: 'not_authenticated', codeNum: ERROR_CODES.not_authenticated, message: 'Entre numa sessão primeiro' });
       return;
     }
     if (!targetUserId) {
@@ -436,7 +538,7 @@ io.on('connection', (socket) => {
   socket.on('user:unblock', ({ targetUserId }) => {
     const user = getUserBySocket(socket.id);
     if (!user) {
-      socket.emit('error:event', { code: 'not_authenticated', message: 'Entre numa sessão primeiro' });
+      socket.emit('error:event', { code: 'not_authenticated', codeNum: ERROR_CODES.not_authenticated, message: 'Entre numa sessão primeiro' });
       return;
     }
     if (!targetUserId) {
@@ -458,21 +560,22 @@ io.on('connection', (socket) => {
   socket.on('room:delete', ({ roomId }) => {
     const user = getUserBySocket(socket.id);
     if (!user) {
-      socket.emit('error:event', { code: 'not_authenticated', message: 'Entre numa sessão primeiro' });
+      socket.emit('error:event', { code: 'not_authenticated', codeNum: ERROR_CODES.not_authenticated, message: 'Entre numa sessão primeiro' });
       return;
     }
     const room = getRoom(roomId);
     if (!room) {
-      socket.emit('error:event', { code: 'room_not_found', message: 'Sala não encontrada' });
+      socket.emit('error:event', { code: 'room_not_found', codeNum: ERROR_CODES.room_not_found, message: 'Sala não encontrada' });
       return;
     }
     if (!room.participants.includes(user.id)) {
-      socket.emit('error:event', { code: 'not_participant', message: 'Não está nesta sala' });
+      socket.emit('error:event', { code: 'not_participant', codeNum: ERROR_CODES.not_participant, message: 'Não está nesta sala' });
       return;
     }
 
     const participants = [...room.participants];
     clearPendingRoomTimer(roomId);
+    clearActiveRoomTimer(roomId);
     deleteRoom(roomId);
 
     for (const pid of participants) {

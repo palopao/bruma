@@ -3,6 +3,8 @@
  * Handles all DOM manipulation and rendering.
  */
 
+import { decryptMessage } from './socket-client.js';
+
 const MAX_MESSAGES = 10;
 
 const els = {
@@ -36,8 +38,13 @@ const els = {
   sendBtn: document.getElementById('send-btn'),
   meName: document.getElementById('me-name'),
   btnLeave: document.getElementById('btn-leave'),
-  mobileLeave: document.getElementById('mobile-leave'),
-  meAvatar: document.getElementById('me-avatar'),
+  settingsScreen: document.getElementById('settings-screen'),
+  settingsBack: document.getElementById('settings-back'),
+  settingsName: document.getElementById('settings-name'),
+  settingsSaveName: document.getElementById('settings-save-name'),
+  settingsLeave: document.getElementById('settings-leave'),
+  settingsAvatar: document.getElementById('settings-avatar'),
+  settingsNameDisplay: document.getElementById('settings-name-display'),
   toastRegion: document.getElementById('toast-region'),
 };
 
@@ -71,16 +78,22 @@ function showApp() {
   els.app.classList.remove('hidden');
 }
 
+function showSettings() {
+  if (els.settingsScreen) els.settingsScreen.classList.remove('hidden');
+}
+
+function hideSettings() {
+  if (els.settingsScreen) els.settingsScreen.classList.add('hidden');
+}
+
 function setMyInfo(name) {
   els.meName.textContent = name;
-  els.meAvatar.textContent = name.trim().charAt(0).toUpperCase() || 'B';
-  if (els.meId) els.meId.remove();
+  if (els.settingsAvatar) els.settingsAvatar.textContent = name.trim().charAt(0).toUpperCase() || 'B';
+  if (els.settingsNameDisplay) els.settingsNameDisplay.textContent = name;
 }
 
 function clearMyInfo() {
   els.meName.textContent = 'Tu';
-  els.meAvatar.textContent = 'B';
-  if (els.meId) els.meId.remove();
 }
 
 function setRoomContext(rooms, unreadByRoom) {
@@ -210,10 +223,12 @@ function renderPendingRequests(rooms, users, myUserId) {
 
 function openChat() {
   els.chatArea.classList.remove('hidden');
+  els.app.classList.add('mobile-chat-active');
 }
 
 function closeChat() {
   els.chatArea.classList.add('hidden');
+  els.app.classList.remove('mobile-chat-active');
   hideRequest();
   showEmptyChat();
 }
@@ -236,14 +251,20 @@ function setInputEnabled(enabled) {
   if (enabled) els.msgInput.focus();
 }
 
-function renderMessages(messages, myUserId) {
+async function renderMessages(messages, myUserId) {
   els.messagesEl.innerHTML = '';
-  messages.forEach((message) => {
+  for (const message of (messages || [])) {
     const el = document.createElement('div');
     el.className = `msg ${message.senderId === myUserId ? 'own' : 'received'}`;
-    el.innerHTML = `${escapeHtml(message.text)}<span class="meta">${formatTime(message.ts)}</span>`;
+    let text = message.text;
+    try {
+      text = await decryptMessage(message.text);
+    } catch (e) {
+      text = '[mensagem]';
+    }
+    el.innerHTML = `${escapeHtml(text)}<span class="meta">${formatTime(message.ts)}</span>`;
     els.messagesEl.appendChild(el);
-  });
+  }
   requestAnimationFrame(() => {
     els.messagesEl.scrollTop = els.messagesEl.scrollHeight;
   });
@@ -297,8 +318,14 @@ function showConfirm(message) {
     msgEl.textContent = message;
     dialog.classList.remove('hidden');
 
+    const onKey = (event) => {
+      if (event.key === 'Escape' && _confirmResolve) _confirmResolve(false);
+    };
+    dialog.addEventListener('keydown', onKey);
+
     const cleanup = () => {
       dialog.classList.add('hidden');
+      dialog.removeEventListener('keydown', onKey);
       okBtn.onclick = null;
       cancelBtn.onclick = null;
       backdrop.onclick = null;
@@ -345,8 +372,8 @@ function onLeave(handler) {
       window.onLeaveSession();
     }
   };
-  els.btnLeave.addEventListener('click', leave);
-  els.mobileLeave.addEventListener('click', leave);
+  if (els.settingsLeave) els.settingsLeave.addEventListener('click', leave);
+  if (els.btnLeave) els.btnLeave.addEventListener('click', leave);
 }
 
 function onRequestAccept(handler) {
@@ -386,6 +413,8 @@ export {
   showLogin,
   hideLogin,
   showApp,
+  showSettings,
+  hideSettings,
   setMyInfo,
   clearMyInfo,
   setRoomContext,
